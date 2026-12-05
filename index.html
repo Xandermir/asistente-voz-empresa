@@ -846,51 +846,104 @@ function abrirConversacion() {
 }
 
 
-function hablarRespuesta(texto) {
+// Convierte cantidades enteras a palabras en español.
+function numeroEnLetras(n) {
+  n = Math.floor(Math.abs(Number(n)));
+  if (!Number.isFinite(n)) return String(n);
+  if (n === 0) return 'cero';
 
+  const unidades = ['cero','uno','dos','tres','cuatro','cinco','seis','siete','ocho','nueve'];
+  const especiales = ['diez','once','doce','trece','catorce','quince','dieciséis','diecisiete','dieciocho','diecinueve'];
+  const decenas = ['','','veinte','treinta','cuarenta','cincuenta','sesenta','setenta','ochenta','noventa'];
+  const centenas = ['','ciento','doscientos','trescientos','cuatrocientos','quinientos','seiscientos','setecientos','ochocientos','novecientos'];
+
+  function menorMil(x) {
+    if (x < 10) return unidades[x];
+    if (x < 20) return especiales[x - 10];
+    if (x < 30) return x === 20 ? 'veinte' : 'veinti' + unidades[x - 20];
+    if (x < 100) return decenas[Math.floor(x / 10)] + (x % 10 ? ' y ' + unidades[x % 10] : '');
+    if (x === 100) return 'cien';
+    return centenas[Math.floor(x / 100)] + (x % 100 ? ' ' + menorMil(x % 100) : '');
+  }
+
+  const grupos = [];
+  const escalas = ['', 'mil', 'millón', 'mil millones', 'billón'];
+  let indice = 0;
+  while (n > 0 && indice < escalas.length) {
+    const grupo = n % 1000;
+    if (grupo) {
+      let texto = menorMil(grupo);
+      if (indice === 1 && grupo === 1) texto = '';
+      if (indice === 2) texto = grupo === 1 ? 'un millón' : texto + ' millones';
+      else if (indice === 4) texto = grupo === 1 ? 'un billón' : texto + ' billones';
+      else if (escalas[indice]) texto = (texto ? texto + ' ' : '') + escalas[indice];
+      grupos.unshift(texto);
+    }
+    n = Math.floor(n / 1000);
+    indice++;
+  }
+  return grupos.join(' ').replace(/\\s+/g, ' ').trim();
+}
+
+function limpiarFormatoRespuesta(texto) {
+  return String(texto || '')
+    .replace(/\\*\\*(.*?)\\*\\*/g, '$1')
+    .replace(/\\*(.*?)\\*/g, '$1')
+    .replace(/\`([^\`]*)\`/g, '$1')
+    .trim();
+}
+
+function convertirPesosATexto(texto) {
+  return limpiarFormatoRespuesta(texto).replace(
+    /\\$\\s?(\\d[\\d.,]*)\\s*(?:COP|cop|pesos colombianos|pesos)?/g,
+    (coincidencia, cifra) => {
+      const entero = parseInt(String(cifra).replace(/[.,]/g, ''), 10);
+      if (!Number.isFinite(entero)) return coincidencia;
+      return numeroEnLetras(entero) + ' pesos';
+    }
+  );
+}
+
+function hablarRespuesta(texto) {
   if (!('speechSynthesis' in window)) {
     estado('Tu navegador no tiene disponible la voz hablada.');
     return;
   }
 
-  window.speechSynthesis.cancel();
+  const sintesis = window.speechSynthesis;
+  sintesis.cancel();
 
-  const mensaje = new SpeechSynthesisUtterance(texto);
-  const voces = window.speechSynthesis.getVoices();
+  const textoVoz = convertirPesosATexto(texto);
+  const mensaje = new SpeechSynthesisUtterance(textoVoz);
+  const voces = sintesis.getVoices();
+  const preferidas = [
+    v => /^es-CO$/i.test(v.lang),
+    v => /^es-MX$/i.test(v.lang),
+    v => /^es-419$/i.test(v.lang),
+    v => /^es-US$/i.test(v.lang),
+    v => /^es[-_]/i.test(v.lang)
+  ];
+  const femenina = v => /female|mujer|sabina|paulina|monica|helena|laura|lucia|elena|sofia|google español/i.test(v.name);
 
-  let voz = voces.find(v =>
-    /^es-CO$/i.test(v.lang)
-  );
-
-  if (!voz) {
-    voz = voces.find(v =>
-      /^es[-_]/i.test(v.lang)
-    );
+  let voz = null;
+  for (const criterio of preferidas) {
+    voz = voces.find(v => criterio(v) && femenina(v));
+    if (voz) break;
+    voz = voces.find(criterio);
+    if (voz) break;
   }
 
-  if (voz) {
-    mensaje.voice = voz;
-  }
-
+  if (voz) mensaje.voice = voz;
   mensaje.lang = voz ? voz.lang : 'es-CO';
-  mensaje.rate = 0.96;
-  mensaje.pitch = 1.08;
+  mensaje.rate = 0.90;
+  mensaje.pitch = 1.0;
   mensaje.volume = 1;
 
-  mensaje.onstart = () => {
-    estado('VALE está hablando...');
-  };
+  mensaje.onstart = () => estado('VALE está hablando...');
+  mensaje.onend = () => estado('Puedes seguir conversando con VALE.');
+  mensaje.onerror = () => estado('No fue posible reproducir la respuesta de VALE.');
 
-  mensaje.onend = () => {
-    estado('Puedes seguir conversando con VALE.');
-  };
-
-  mensaje.onerror = () => {
-    estado('No fue posible reproducir la respuesta de VALE.');
-  };
-
-  window.speechSynthesis.speak(mensaje);
-
+  sintesis.speak(mensaje);
 }
 
 
@@ -927,7 +980,7 @@ async function enviarPregunta(texto) {
       throw new Error(r.error || 'VALE no pudo responder.');
     }
 
-    const respuesta = String(r.respuesta || '').trim();
+    const respuesta = limpiarFormatoRespuesta(r.respuesta || '');
 
     if (!respuesta) {
       throw new Error('VALE no recibió una respuesta.');
