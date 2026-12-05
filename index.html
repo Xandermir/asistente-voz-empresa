@@ -882,20 +882,20 @@ function numeroEnLetras(n) {
     n = Math.floor(n / 1000);
     indice++;
   }
-  return grupos.join(' ').replace(/\\s+/g, ' ').trim();
+  return grupos.join(' ').replace(/\s+/g, ' ').trim();
 }
 
 function limpiarFormatoRespuesta(texto) {
   return String(texto || '')
-    .replace(/\\*\\*(.*?)\\*\\*/g, '$1')
-    .replace(/\\*(.*?)\\*/g, '$1')
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/\*(.*?)\*/g, '$1')
     .replace(/\`([^\`]*)\`/g, '$1')
     .trim();
 }
 
 function convertirPesosATexto(texto) {
   return limpiarFormatoRespuesta(texto).replace(
-    /\\$\\s?(\\d[\\d.,]*)\\s*(?:COP|cop|pesos colombianos|pesos)?/g,
+    /\$\s?(\d[\d.,]*)\s*(?:COP|cop|pesos colombianos|pesos)?/g,
     (coincidencia, cifra) => {
       const entero = parseInt(String(cifra).replace(/[.,]/g, ''), 10);
       if (!Number.isFinite(entero)) return coincidencia;
