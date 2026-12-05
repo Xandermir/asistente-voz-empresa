@@ -570,6 +570,8 @@ let movimientoPendiente = false;
 let guardando = false;
 let reconocimiento = null;
 let reconocimientoChat = null;
+let reconocimientoInterrupcion = null;
+let valeHablando = false;
 let cache = [];
 let historialChat = [];
 let procesandoChat = false;
@@ -955,6 +957,63 @@ function convertirPesosATexto(texto) {
   );
 }
 
+function prepararTextoParaVoz(texto) {
+  return convertirPesosATexto(texto)
+    .replace(/\bJAVELA\b/gi, 'Javela')
+    .replace(/^\s{0,3}#{1,6}\s*/gm, '')
+    .replace(/^\s*[-*•]+\s+/gm, '')
+    .replace(/[>*_]/g, '')
+    .replace(/\s*[|•·]\s*/g, ', ')
+    .replace(/\s*[-–—]\s*/g, ', ')
+    .replace(/\s*:\s*/g, ', ')
+    .replace(/\.{2,}/g, '.')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function detenerEscuchaInterrupcion() {
+  valeHablando = false;
+  if (reconocimientoInterrupcion) {
+    try { reconocimientoInterrupcion.onend = null; reconocimientoInterrupcion.abort(); } catch(e) {}
+    reconocimientoInterrupcion = null;
+  }
+}
+
+function iniciarEscuchaInterrupcion() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR || reconocimientoInterrupcion || !valeHablando) return;
+  const escucha = new SR();
+  reconocimientoInterrupcion = escucha;
+  escucha.lang = 'es-CO';
+  escucha.continuous = true;
+  escucha.interimResults = true;
+  escucha.maxAlternatives = 1;
+  escucha.onresult = e => {
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const frase = String(e.results[i][0].transcript || '').toLowerCase().trim();
+      if (!frase) continue;
+      const ordenDetener =
+        /^(?:vale[, ]*)?(?:detente|deten|termina|suficiente|basta|silencio|para|ya)$/i.test(frase) ||
+        /\b(?:vale[, ]*)?(?:detente|deten|termina|suficiente|basta|silencio)\b/i.test(frase) ||
+        /\b(?:ya entendí|ya entendi|no sigas|deja de hablar|corta la respuesta)\b/i.test(frase);
+      if (ordenDetener) {
+        window.speechSynthesis.cancel();
+        detenerEscuchaInterrupcion();
+        estado('Respuesta interrumpida. Puedes hablar con VALE.');
+        break;
+      }
+    }
+  };
+  escucha.onerror = () => {};
+  escucha.onend = () => {
+    if (valeHablando && reconocimientoInterrupcion === escucha) {
+      reconocimientoInterrupcion = null;
+      window.setTimeout(iniciarEscuchaInterrupcion, 300);
+    }
+  };
+  try { escucha.start(); } catch(e) { reconocimientoInterrupcion = null; }
+}
+
 function hablarRespuesta(texto) {
   if (!('speechSynthesis' in window)) {
     estado('Tu navegador no tiene disponible la voz hablada.');
@@ -964,7 +1023,8 @@ function hablarRespuesta(texto) {
   const sintesis = window.speechSynthesis;
   sintesis.cancel();
 
-  const textoVoz = convertirPesosATexto(texto);
+  detenerEscuchaInterrupcion();
+  const textoVoz = prepararTextoParaVoz(texto);
   const mensaje = new SpeechSynthesisUtterance(textoVoz);
   const voces = sintesis.getVoices();
   const preferidas = [
@@ -992,7 +1052,19 @@ function hablarRespuesta(texto) {
 
   mensaje.onstart = () => estado('VALE está hablando...');
   mensaje.onend = () => estado('Puedes seguir conversando con VALE.');
-  mensaje.onerror = () => estado('No fue posible reproducir la respuesta de VALE.');
+  mensaje.onstart = () => {
+    valeHablando = true;
+    estado('VALE está hablando. Puedes decir: VALE, detente.');
+    iniciarEscuchaInterrupcion();
+  };
+  mensaje.onend = () => {
+    detenerEscuchaInterrupcion();
+    estado('Puedes seguir conversando con VALE.');
+  };
+  mensaje.onerror = () => {
+    detenerEscuchaInterrupcion();
+    estado('No fue posible reproducir la respuesta de VALE.');
+  };
 
   sintesis.speak(mensaje);
 }
