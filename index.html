@@ -191,6 +191,40 @@ button:disabled {
   margin: 0 0 14px;
 }
 
+.panel-tools {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 7px;
+  margin: 0 0 12px;
+}
+.panel-tools input, .panel-tools button {
+  min-width: 0;
+  padding: 10px 9px;
+  border-radius: 9px;
+  border: 1px solid #63758d;
+  background: #101d30;
+  color: white;
+  font-size: 13px;
+}
+.panel-tools button { background: #087cff; border: 0; font-weight: bold; }
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.pager button {
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 8px;
+  color: white;
+  background: #174d83;
+}
+.pager button:disabled { opacity: .4; }
+
 .sale {
   padding: 12px 0;
   border-bottom: 1px solid #ffffff25;
@@ -461,7 +495,17 @@ button:disabled {
 
   <section class="panel" id="panel">
     <h2 id="panelTitulo">Últimos movimientos</h2>
+    <div class="panel-tools">
+      <input id="mesConsulta" type="month" aria-label="Mes a consultar">
+      <button id="aplicarMes" type="button">Consultar</button>
+      <button id="mesCompleto" type="button">Todo</button>
+    </div>
     <div id="contenidoPanel"></div>
+    <div class="pager" id="paginacion" style="display:none">
+      <button id="paginaAnterior" type="button">Anterior</button>
+      <span id="paginaInfo"></span>
+      <button id="paginaSiguiente" type="button">Siguiente</button>
+    </div>
   </section>
 
   <footer class="footer">ASISTENTE JAVELA</footer>
@@ -529,8 +573,15 @@ let reconocimientoChat = null;
 let cache = [];
 let historialChat = [];
 let procesandoChat = false;
+let paginaMovimientos = 1;
+let totalPaginasMovimientos = 1;
+let modoMovimientos = 'mes';
+let vistaPanel = 'movimientos';
+let fechaActual = new Date();
+let mesSeleccionado = fechaActual.getFullYear() + '-' + String(fechaActual.getMonth() + 1).padStart(2, '0');
 
 const $ = id => document.getElementById(id);
+$('mesConsulta').value = mesSeleccionado;
 
 function estado(t) {
   $('estado').textContent = t;
@@ -1107,148 +1158,108 @@ $('preguntaTexto').addEventListener('keydown',e => {
 
 
 // ======================================================
-// CONSULTAR MOVIMIENTOS
+// CONSULTAR MOVIMIENTOS (PÁGINAS DE 100, SIN TOPE DE 500)
 // ======================================================
 
 async function cargarMovimientos() {
-
-  const r = await consultar({
-    accion: 'listar'
-  });
-
-  if (!r.ok) {
-    throw new Error(r.error || 'No se pudieron consultar los movimientos');
-  }
-
+  const params = { accion: 'listar', pagina: String(paginaMovimientos), tamano: '100' };
+  if (modoMovimientos === 'mes' && mesSeleccionado) params.mes = mesSeleccionado;
+  const r = await consultar(params);
+  if (!r.ok) throw new Error(r.error || 'No se pudieron consultar los movimientos');
   cache = r.registros || r.ventas || [];
-
+  totalPaginasMovimientos = Number(r.totalPaginas || 1);
+  actualizarPaginacion(Number(r.totalRegistros || 0));
   return cache;
-
 }
 
+function actualizarPaginacion(total) {
+  const p = $('paginacion');
+  p.style.display = vistaPanel === 'movimientos' && total > 0 ? 'flex' : 'none';
+  $('paginaInfo').textContent = 'Página ' + paginaMovimientos + ' de ' + totalPaginasMovimientos + ' · ' + total + ' movimientos';
+  $('paginaAnterior').disabled = paginaMovimientos <= 1;
+  $('paginaSiguiente').disabled = paginaMovimientos >= totalPaginasMovimientos;
+}
 
-$('verMovimientos').onclick = async () => {
+function dibujarMovimientos() {
+  const c = $('contenidoPanel');
+  c.innerHTML = '';
+  if (!cache.length) { c.textContent = 'No hay registros para el periodo seleccionado.'; return; }
+  cache.forEach(f => {
+    const d = document.createElement('div');
+    d.className = 'sale';
+    const tipo = f[4] || 'Venta';
+    const cat = f[5] || (tipo === 'Venta' ? 'Productos' : 'Otros');
+    d.textContent = tipo + ' · ' + f[2] + ' · $' + Number(String(f[3]).replace(/[^0-9.-]/g,'')).toLocaleString('es-CO') + ' · ' + cat;
+    const small = document.createElement('small');
+    small.textContent = (f[0] || '') + ' ' + (f[1] || '');
+    d.appendChild(small);
+    c.appendChild(d);
+  });
+}
 
+async function mostrarMovimientos() {
+  vistaPanel = 'movimientos';
   estado('Consultando movimientos...');
-
   try {
-
     await cargarMovimientos();
-
-    $('panelTitulo').textContent = 'Últimos movimientos';
-
-    const c = $('contenidoPanel');
-
-    c.innerHTML = '';
-
-    if (!cache.length) {
-
-      c.textContent = 'No hay registros.';
-
-    } else {
-
-      cache.forEach(f => {
-
-        const d = document.createElement('div');
-        d.className = 'sale';
-
-        const tipo = f[4] || 'Venta';
-        const cat = f[5] || (tipo === 'Venta' ? 'Productos' : 'Otros');
-
-        d.textContent =
-          tipo + ' · ' +
-          f[2] + ' · $' +
-          Number(String(f[3]).replace(/[^0-9.-]/g,'')).toLocaleString('es-CO') +
-          ' · ' + cat;
-
-        const small = document.createElement('small');
-
-        small.textContent = (f[0] || '') + ' ' + (f[1] || '');
-
-        d.appendChild(small);
-        c.appendChild(d);
-
-      });
-
-    }
-
+    $('panelTitulo').textContent = modoMovimientos === 'mes' ? 'Movimientos de ' + mesSeleccionado : 'Todos los movimientos';
+    dibujarMovimientos();
     $('panel').style.display = 'block';
     $('chatPanel').style.display = 'none';
-
     estado('Movimientos actualizados.');
+  } catch(e) { estado(e.message); }
+}
 
-  } catch(e) {
-
-    estado(e.message);
-
-  }
-
+$('verMovimientos').onclick = () => { paginaMovimientos = 1; modoMovimientos = 'mes'; mostrarMovimientos(); };
+$('aplicarMes').onclick = () => {
+  mesSeleccionado = $('mesConsulta').value;
+  if (!mesSeleccionado) { estado('Selecciona un mes para consultar.'); return; }
+  modoMovimientos = 'mes'; paginaMovimientos = 1;
+  if (vistaPanel === 'resumen') $('verResumen').click(); else mostrarMovimientos();
 };
-
+$('mesCompleto').onclick = () => {
+  modoMovimientos = 'todos'; paginaMovimientos = 1;
+  $('mesConsulta').value = '';
+  mostrarMovimientos();
+};
+$('paginaAnterior').onclick = () => { if (paginaMovimientos > 1) { paginaMovimientos--; mostrarMovimientos(); } };
+$('paginaSiguiente').onclick = () => { if (paginaMovimientos < totalPaginasMovimientos) { paginaMovimientos++; mostrarMovimientos(); } };
 
 // ======================================================
-// RESUMEN FINANCIERO
+// RESUMEN FINANCIERO POR MES O HISTÓRICO COMPLETO
 // ======================================================
 
 $('verResumen').onclick = async () => {
-
+  vistaPanel = 'resumen';
   estado('Calculando resumen financiero...');
-
   try {
-
-    const r = await consultar({
-      accion: 'resumen'
-    });
-
-    if (!r.ok) {
-      throw new Error(r.error || 'No se pudo calcular el resumen');
-    }
-
-    $('panelTitulo').textContent = 'Resumen financiero';
-
+    const params = { accion: 'resumen' };
+    if (modoMovimientos === 'mes' && mesSeleccionado) params.mes = mesSeleccionado;
+    const r = await consultar(params);
+    if (!r.ok) throw new Error(r.error || 'No se pudo calcular el resumen');
+    $('panelTitulo').textContent = r.mes === 'todos' ? 'Resumen histórico completo' : 'Resumen financiero · ' + r.mes;
     const c = $('contenidoPanel');
-
     c.innerHTML = '';
-
     [
-      ['Ventas',r.totalVentas],
-      ['Gastos',r.totalGastos],
-      ['Utilidad',r.utilidad],
-      ['Cantidad de ventas',r.cantidadVentas],
-      ['Cantidad de gastos',r.cantidadGastos],
-      ['Movimientos',r.totalMovimientos]
+      ['Ventas',r.totalVentas], ['Gastos',r.totalGastos], ['Utilidad',r.utilidad],
+      ['Cantidad de ventas',r.cantidadVentas], ['Cantidad de gastos',r.cantidadGastos], ['Movimientos',r.totalMovimientos]
     ].forEach(x => {
-
-      const d = document.createElement('div');
-
-      d.className = 'sale';
-
-      d.textContent =
-        x[0] + ': ' +
-        (
-          typeof x[1] === 'number' &&
-          ['Ventas','Gastos','Utilidad'].includes(x[0])
-          ? '$' + x[1].toLocaleString('es-CO')
-          : x[1]
-        );
-
+      const d = document.createElement('div'); d.className = 'sale';
+      d.textContent = x[0] + ': ' + (typeof x[1] === 'number' && ['Ventas','Gastos','Utilidad'].includes(x[0]) ? '$' + x[1].toLocaleString('es-CO') : x[1]);
       c.appendChild(d);
-
     });
-
-    $('panel').style.display = 'block';
-    $('chatPanel').style.display = 'none';
-
-    estado('Resumen actualizado.');
-
-  } catch(e) {
-
-    estado(e.message);
-
-  }
-
+    if (r.porCategoria && Object.keys(r.porCategoria).length) {
+      const h = document.createElement('div'); h.className = 'sale'; h.textContent = 'Gastos por categoría'; c.appendChild(h);
+      Object.keys(r.porCategoria).sort().forEach(k => {
+        const d = document.createElement('div'); d.className = 'sale';
+        d.textContent = k + ': $' + Number(r.porCategoria[k]).toLocaleString('es-CO'); c.appendChild(d);
+      });
+    }
+    $('paginacion').style.display = 'none';
+    $('panel').style.display = 'block'; $('chatPanel').style.display = 'none';
+    estado('Resumen actualizado con ' + r.totalMovimientos + ' movimientos.');
+  } catch(e) { estado(e.message); }
 };
-
 
 // ======================================================
 // CERRAR SESIÓN Y MENÚ
